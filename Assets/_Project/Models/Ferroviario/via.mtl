@@ -1,0 +1,42 @@
+newmtl riel
+Ka 0.580 0.600 0.640
+Kd 0.580 0.600 0.640
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl durmiente
+Ka 0.400 0.280 0.180
+Kd 0.400 0.280 0.180
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl balasto
+Ka 0.460 0.450 0.430
+Kd 0.460 0.450 0.430
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl poste
+Ka 0.550 0.570 0.600
+Kd 0.550 0.570 0.600
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl cable
+Ka 0.120 0.120 0.140
+Kd 0.120 0.120 0.140
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl aislador
+Ka 0.850 0.880 0.920
+Kd 0.850 0.880 0.920
+Ks 0 0 0
+d 1
+illum 1
+

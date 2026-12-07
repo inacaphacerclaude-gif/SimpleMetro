@@ -1,0 +1,6 @@
+newmtl balasto
+Kd 0.45 0.43 0.40
+newmtl durmiente
+Kd 0.30 0.20 0.12
+newmtl riel
+Kd 0.55 0.57 0.60

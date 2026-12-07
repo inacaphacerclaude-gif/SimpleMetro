@@ -1,0 +1,49 @@
+newmtl blanco
+Ka 0.930 0.930 0.940
+Kd 0.930 0.930 0.940
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl rojo
+Ka 0.860 0.160 0.200
+Kd 0.860 0.160 0.200
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl ventana
+Ka 0.250 0.420 0.550
+Kd 0.250 0.420 0.550
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl puerta
+Ka 0.190 0.310 0.430
+Kd 0.190 0.310 0.430
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl gris_osc
+Ka 0.240 0.260 0.310
+Kd 0.240 0.260 0.310
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl techo
+Ka 0.800 0.820 0.850
+Kd 0.800 0.820 0.850
+Ks 0 0 0
+d 1
+illum 1
+
+newmtl luz
+Ka 1.000 0.950 0.650
+Kd 1.000 0.950 0.650
+Ks 0 0 0
+d 1
+illum 1
+
