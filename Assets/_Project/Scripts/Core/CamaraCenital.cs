@@ -6,7 +6,7 @@ public class CamaraCenital : MonoBehaviour
     [Header("Movimiento")]
     public float velocidadTeclado = 25f;
     public float velocidadArrastre = 0.05f;
-    public Vector2 limitesMapa = new Vector2(90f, 90f);
+    public Vector2 limitesMapa = new Vector2(2500f, 2500f);
 
     [Header("Rotación")]
     public float velocidadRotacion = 180f;
@@ -19,6 +19,7 @@ public class CamaraCenital : MonoBehaviour
     private Camera cam;
     private Transform rigTransform;
     private Transform objetivoSeguimiento;
+    private ControladorTren controladorSeguido;
     private bool siguiendo;
     private Vector3 posTarget;
     private float zoomTarget;
@@ -26,9 +27,9 @@ public class CamaraCenital : MonoBehaviour
 
     public bool Siguiendo => siguiendo && objetivoSeguimiento != null;
     public Transform ObjetivoSeguimiento => objetivoSeguimiento;
-    public Tren TrenSeguido =>
-        Siguiendo && objetivoSeguimiento != null ? objetivoSeguimiento.GetComponentInParent<Tren>() : null;
-    public event System.Action<Tren> OnTrenSeguidoCambiado;
+    public ControladorTren ControladorTrenSeguido => Siguiendo ? controladorSeguido : null;
+    public ControladorTren TrenSeguido => ControladorTrenSeguido;
+    public event System.Action<ControladorTren> OnControladorTrenSeguidoCambiado;
 
     void Start()
     {
@@ -69,6 +70,8 @@ public class CamaraCenital : MonoBehaviour
                 rotacionTarget = Quaternion.AngleAxis(-90f, Vector3.up) * rotacionTarget;
             if (keyboard.eKey.wasPressedThisFrame)
                 rotacionTarget = Quaternion.AngleAxis(90f, Vector3.up) * rotacionTarget;
+            if (keyboard.cKey.wasPressedThisFrame)
+                AlternarVistaCabina();
         }
 
         bool moverTeclado = keyboard != null &&
@@ -142,18 +145,60 @@ public class CamaraCenital : MonoBehaviour
             return;
         }
 
-        objetivoSeguimiento = objetivo;
+        ControladorTren nuevoControlador = objetivo.GetComponentInParent<ControladorTren>();
+        if (controladorSeguido != nuevoControlador)
+            CerrarVistaCabina();
+
+        controladorSeguido = nuevoControlador;
+        objetivoSeguimiento = nuevoControlador != null ? nuevoControlador.transform : objetivo;
         siguiendo = true;
         posTarget = new Vector3(objetivo.position.x, rigTransform.position.y, objetivo.position.z);
-        OnTrenSeguidoCambiado?.Invoke(objetivo.GetComponentInParent<Tren>());
+        if (nuevoControlador != null)
+            posTarget = new Vector3(
+                nuevoControlador.transform.position.x,
+                rigTransform.position.y,
+                nuevoControlador.transform.position.z);
+        OnControladorTrenSeguidoCambiado?.Invoke(controladorSeguido);
+    }
+
+    public void Seguir(ControladorTren objetivo)
+    {
+        Seguir(objetivo != null ? objetivo.transform : null);
+    }
+
+    public void AlternarVistaCabina()
+    {
+        if (!Siguiendo || controladorSeguido == null)
+            return;
+
+        VistaConvoy vista = controladorSeguido.GetComponent<VistaConvoy>();
+        if (vista == null)
+        {
+            Debug.LogWarning("El convoy seguido no tiene un componente VistaConvoy.", controladorSeguido);
+            return;
+        }
+
+        vista.AlternarVistaCabina(cam);
     }
 
     public void DejarDeSeguir()
     {
+        CerrarVistaCabina();
         objetivoSeguimiento = null;
+        controladorSeguido = null;
         siguiendo = false;
         if (rigTransform != null)
             posTarget = rigTransform.position;
-        OnTrenSeguidoCambiado?.Invoke(null);
+        OnControladorTrenSeguidoCambiado?.Invoke(null);
+    }
+
+    private void CerrarVistaCabina()
+    {
+        if (controladorSeguido == null)
+            return;
+
+        VistaConvoy vista = controladorSeguido.GetComponent<VistaConvoy>();
+        if (vista != null && vista.VistaCabinaActiva)
+            vista.AlternarVistaCabina(cam);
     }
 }

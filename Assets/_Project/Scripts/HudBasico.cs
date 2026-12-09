@@ -37,6 +37,8 @@ public class HudBasico : MonoBehaviour
         public Text info;
         public GameObject botonesAbierta;
         public GameObject botonDespachar;
+        public Button botonDespacharControl;
+        public Text etiquetaDespacho;
         public LineaFerroviaria linea;
     }
 
@@ -367,6 +369,11 @@ public class HudBasico : MonoBehaviour
                 ? $"{f.linea.vagonesPorConvoy} vagones · {f.linea.trenesActivos} trenes"
                 : $"{f.linea.vagonesPorConvoy} vagones · {f.linea.paradas.Count} paradas";
             if (f.info.text != info) f.info.text = info;
+
+            string textoDespacho = gestor.TextoBotonDespacho(f.linea);
+            if (f.etiquetaDespacho.text != textoDespacho)
+                f.etiquetaDespacho.text = textoDespacho;
+            f.botonDespacharControl.interactable = !gestor.TieneDespachoPendiente(f.linea);
         }
     }
 
@@ -422,6 +429,8 @@ public class HudBasico : MonoBehaviour
         Button despachar = Boton("Boton", fila.botonDespachar.transform, spRedondeado, Acierto, () => gestor.DespacharTren(idx));
         Estirar((RectTransform)despachar.transform, 0f);
         Etiquetar(despachar.transform, "Despachar", 15);
+        fila.botonDespacharControl = despachar;
+        fila.etiquetaDespacho = despachar.GetComponentInChildren<Text>();
 
         fila.botonesAbierta.SetActive(!linea.cerrada);
         fila.botonDespachar.SetActive(linea.cerrada);

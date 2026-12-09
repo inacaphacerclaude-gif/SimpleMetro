@@ -545,6 +545,9 @@ GameObject:
   - component: {fileID: 1204548607}
   - component: {fileID: 1204548606}
   - component: {fileID: 1204548608}
+  - component: {fileID: 1204548611}
+  - component: {fileID: 1204548610}
+  - component: {fileID: 1204548609}
   m_Layer: 0
   m_Name: GestorRed
   m_TagString: Untagged
@@ -624,7 +627,12 @@ MonoBehaviour:
   largoPrefabSegmentoVia: 10
   separacionPostesCatenaria: 25
   alturaCableCatenaria: 4.5
+  margenExteriorPostes: 2.2
+  gestorRedBloques: {fileID: 1204548610}
+  velocidadMaximaViaMs: 33.3
+  viaElectrificada: 1
   todosLosTramos: []
+  todosLosDesvios: []
 --- !u!4 &1204548605
 Transform:
   m_ObjectHideFlags: 0
@@ -669,13 +677,19 @@ MonoBehaviour:
   costoTren: 45000
   prefabLocomotora: {fileID: 6985404583865106940, guid: 24884e83a9284aeceaad5fe6fd852bc1, type: 3}
   prefabVagonPasajeros: {fileID: 8369122192066440944, guid: 98768f7aa1808b7ecb86d78a70fdd956, type: 3}
-  prefabConector: {fileID: 2154040411216724021, guid: c0ca54e7f95f577d7be50509c0215dcb, type: 3}
+  prefabConector: {fileID: 0}
   vagonesInicialesPorLinea: 3
   largoLocomotora: 21.9
   largoVagon: 20
+  masaLocomotoraKg: 80000
+  fuerzaFrenadoLocomotoraN: 80000
+  masaVagonKg: 45000
+  fuerzaFrenadoVagonN: 45000
+  velocidadMaximaLocoMs: 33.3
+  velocidadMaximaCargaMs: 33.3
+  requiereCatenaria: 1
+  prioridadServicio: 1
   unidadesPorTren: 1
-  ajustarModelosAlLargo: 0
-  unidadesMaximasParaAndenes: 2
   lineas: []
 --- !u!114 &1204548608
 MonoBehaviour:
@@ -689,10 +703,56 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 1c287b5725f44d09b2a84bc6e6f094b3, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  prefabDesvioDerecha: {fileID: 8080371971325686979, guid: 081b297b0f5666d71904775159ecd171, type: 3}
-  prefabDesvioIzquierda: {fileID: 8261398933447227711, guid: 6833b737a13674d1e982e35d89a4e745, type: 3}
   costoDesvio: 8500
   radioEngancheVia: 6
+  largoDesvio: 10
+  anguloDesvio: 15
+  velocidadMaximaDesvioMs: 11.1
+  gestorRedBloques: {fileID: 0}
+--- !u!114 &1204548609
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1204548600}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d49ac36f9c0244c0aeb83a76bae0586a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  gestorRedBloques: {fileID: 1204548610}
+  margenSeguridadMetros: 25
+--- !u!114 &1204548610
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1204548600}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 9e370e744dfa435b8c974e569784008d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  longitudCantonMetros: 250
+--- !u!114 &1204548611
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1204548600}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 15413f27b3604e00b06071c4b3cc97db, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  diaActual: 1
+  horaDelDia: 0
+  minutoDeHora: 0
+  minutosJuegoPorSegundoReal: 1
+  velocidadActual: 1
 --- !u!1 &1523443075
 GameObject:
   m_ObjectHideFlags: 0

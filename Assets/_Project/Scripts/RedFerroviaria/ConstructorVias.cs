@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -27,8 +28,16 @@ public class ConstructorVias : MonoBehaviour
     [SerializeField] private float largoPrefabSegmentoVia = 10f;
     [SerializeField] private float separacionPostesCatenaria = 25f;
     [SerializeField] private float alturaCableCatenaria = 4.5f;
+    [SerializeField, Min(2.2f)] private float margenExteriorPostes = 2.2f;
+
+    [Header("Red de bloques")]
+    [SerializeField] private GestorRedBloques gestorRedBloques;
+    [SerializeField, Min(0f)] private float velocidadMaximaViaMs =
+        ConfiguracionEscala.VelocidadMaximaEstandar;
+    [SerializeField] private bool viaElectrificada = true;
 
     public List<TramoVia> todosLosTramos = new List<TramoVia>();
+    public List<DesvioVia> todosLosDesvios = new List<DesvioVia>();
 
     private bool construyendo = false;
     private Vector3 puntoAncla;
@@ -53,21 +62,209 @@ public class ConstructorVias : MonoBehaviour
     private bool snapEnInicioDestino = true;
 
     public bool EstaConstruyendo => construyendo;
-    public bool TramoActualEsValido => tramoActualEsValido;
-    public float LongitudPreviewActual => longitudPreviewActual;
+    public GestorRedBloques GestorRedBloquesActual => ResolverGestorRedBloques();
+
+    public void ConfigurarRecursosVisuales(TramoVia tramo)
+    {
+        if (tramo == null)
+        {
+            Debug.LogError("No se pueden configurar los recursos visuales de un tramo nulo.", this);
+            return;
+        }
+
+        tramo.ConfigurarRecursosVisuales(
+            prefabSegmentoVia,
+            prefabPosteCatenaria,
+            materialCableCatenaria,
+            grosorCableCatenaria,
+            largoPrefabSegmentoVia,
+            separacionPostesCatenaria,
+            alturaCableCatenaria,
+            margenExteriorPostes);
+    }
+
+    public bool RegistrarTramoEnRed(TramoVia tramo)
+    {
+        if (tramo == null)
+        {
+            Debug.LogError("No se puede registrar un tramo nulo en la red de bloques.", this);
+            return false;
+        }
+
+        tramo.ConfigurarRedBloques(velocidadMaximaViaMs, viaElectrificada);
+        if (!RegistrarGeometriaTramo(tramo))
+            return false;
+
+        ConectarExtremosRegistrados(tramo);
+        return true;
+    }
+
+    public bool RegistrarDesvioEnRed(
+        TramoVia tramoOriginal,
+        bool carrilVuelta,
+        TramoVia tramoRamal,
+        Vector3 puntoEnganche,
+        float velocidadMaximaDesvioMs)
+    {
+        if (tramoOriginal == null || tramoRamal == null)
+        {
+            Debug.LogError("No se puede registrar un desvío sin ambos tramos.", this);
+            return false;
+        }
+
+        if (!AsegurarGeometriaRegistrada(tramoOriginal))
+            return false;
+
+        tramoRamal.ConfigurarRedBloques(
+            Mathf.Min(tramoOriginal.VelocidadMaximaMs, velocidadMaximaDesvioMs),
+            tramoOriginal.Electrificado);
+        if (!RegistrarGeometriaTramo(tramoRamal))
+            return false;
+
+        GestorRedBloques gestor = ResolverGestorRedBloques();
+        string idOriginal = tramoOriginal.ObtenerIdRedBloques(carrilVuelta);
+        string idRamal = tramoRamal.ObtenerIdRedBloques();
+        if (!gestor.ConectarTramoEnPunto(idOriginal, puntoEnganche, idRamal))
+        {
+            gestor.EliminarTramo(idRamal);
+            Debug.LogError("No se pudo conectar el ramal al punto proyectado de la vía principal.", this);
+            return false;
+        }
+
+        BloqueVia bloqueOriginal = gestor.ObtenerBloqueMasCercano(idOriginal, puntoEnganche);
+        BloqueVia bloqueRamal = gestor.ObtenerBloque(idRamal + "_B00");
+        if (bloqueOriginal == null || bloqueRamal == null)
+        {
+            gestor.EliminarTramo(idRamal);
+            Debug.LogError("No se pudieron resolver los bloques de la conexión del desvío.", this);
+            return false;
+        }
+
+        gestor.VincularBloquesExcluyentes(bloqueOriginal.Id, bloqueRamal.Id);
+        List<Vector3> conexionInterior = new List<Vector3> { puntoEnganche };
+        for (int i = 0; i < tramoRamal.puntosCarrilIda.Count; i++)
+        {
+            Vector3 punto = tramoRamal.puntosCarrilIda[i];
+            if (Vector3.Distance(conexionInterior[conexionInterior.Count - 1], punto) > 0.001f)
+                conexionInterior.Add(punto);
+        }
+        tramoOriginal.RegistrarConexionInterior(
+            tramoRamal,
+            puntoEnganche,
+            conexionInterior[conexionInterior.Count - 1],
+            new List<Vector3>(conexionInterior));
+        List<Vector3> conexionInvertida = new List<Vector3>(conexionInterior);
+        conexionInvertida.Reverse();
+        tramoRamal.RegistrarConexionInterior(
+            tramoOriginal,
+            conexionInterior[0],
+            conexionInterior[conexionInterior.Count - 1],
+            conexionInvertida);
+        return true;
+    }
+
+    public bool VincularCruceEnRed(TramoVia tramo, CruceX cruce)
+    {
+        if (tramo == null || tramo.tipoVia != TipoVia.ViaDoble || cruce == null ||
+            !cruce.TieneAnclajes)
+        {
+            Debug.LogError("El cruce debe tener anclajes y estar asociado a una vía doble registrada.", this);
+            return false;
+        }
+
+        if (!AsegurarGeometriaRegistrada(tramo))
+            return false;
+
+        GestorRedBloques gestor = ResolverGestorRedBloques();
+        List<string> idsNucleo = new List<string>();
+        for (int carrilOrigen = 1; carrilOrigen <= 2; carrilOrigen++)
+        {
+            for (int carrilDestino = 1; carrilDestino <= 2; carrilDestino++)
+            {
+                List<Vector3> ruta = cruce.ObtenerRuta(carrilOrigen, carrilDestino);
+                if (ruta.Count < 2)
+                    return false;
+
+                string idRuta = $"{cruce.IdRedBloques}_R{carrilOrigen}{carrilDestino}";
+                if (!gestor.BloquesPorTramo.ContainsKey(idRuta))
+                {
+                    gestor.RegistrarTramo(
+                        idRuta,
+                        ruta,
+                        tramo.VelocidadMaximaMs,
+                        tramo.Electrificado,
+                        true,
+                        esCruceX: true);
+                }
+
+                string idCarrilOrigen = ObtenerIdCarrilMasCercano(tramo, ruta[0]);
+                string idCarrilDestino = ObtenerIdCarrilMasCercano(tramo, ruta[ruta.Count - 1]);
+                if (!gestor.ConectarTramoEnPunto(idCarrilOrigen, ruta[0], idRuta) ||
+                    !gestor.ConectarTramoEnPunto(
+                        idCarrilDestino,
+                        ruta[ruta.Count - 1],
+                        idRuta,
+                        true))
+                {
+                    Debug.LogError($"No se pudo conectar la ruta {idRuta} con los carriles del cruce.", this);
+                    return false;
+                }
+
+                idsNucleo.AddRange(gestor.BloquesPorTramo[idRuta]);
+                tramo.RegistrarConexionInterior(
+                    tramo,
+                    ruta[0],
+                    ruta[ruta.Count - 1],
+                    ruta);
+            }
+        }
+
+        gestor.VincularBloquesExcluyentesEnGrupo(idsNucleo);
+        return true;
+    }
+
+    private static string ObtenerIdCarrilMasCercano(TramoVia tramo, Vector3 punto)
+    {
+        TramoVia.ObtenerProyeccionMasCercana(
+            tramo.puntosCarrilIda,
+            punto,
+            float.MaxValue,
+            out Vector3 proyeccionIda,
+            out _,
+            out _);
+        TramoVia.ObtenerProyeccionMasCercana(
+            tramo.puntosCarrilVuelta,
+            punto,
+            float.MaxValue,
+            out Vector3 proyeccionVuelta,
+            out _,
+            out _);
+
+        return Vector3.SqrMagnitude(punto - proyeccionIda) <=
+               Vector3.SqrMagnitude(punto - proyeccionVuelta)
+            ? tramo.ObtenerIdRedBloques()
+            : tramo.ObtenerIdRedBloques(true);
+    }
 
     void Awake()
     {
+        ResolverGestorRedBloques();
+
         GameObject objPrev = new GameObject("PreviewVia");
         objPrev.transform.SetParent(transform);
         previewLR = objPrev.AddComponent<LineRenderer>();
         previewLR.startWidth = 0.5f;
         previewLR.endWidth = 0.5f;
-        previewLR.material = new Material(Shader.Find("Sprites/Default"));
+        previewLR.sharedMaterial = TramoVia.MaterialLineaCompartido;
         previewLR.enabled = false;
 
         if (prefabSegmentoVia == null)
             Debug.LogWarning("No hay prefabSegmentoVia asignado; se usarán LineRenderers como respaldo visual.");
+    }
+
+    private void OnEnable()
+    {
+        ResolverGestorRedBloques();
     }
 
     public void AlternarTipoVia()
@@ -254,18 +451,12 @@ public class ConstructorVias : MonoBehaviour
         GameObject objTramo = new GameObject($"Tramo_{tipoViaSeleccionada}_{todosLosTramos.Count + 1}");
         objTramo.transform.SetParent(transform);
         TramoVia nuevoTramo = objTramo.AddComponent<TramoVia>();
-        nuevoTramo.ConfigurarRecursosVisuales(
-            prefabSegmentoVia,
-            prefabPosteCatenaria,
-            materialCableCatenaria,
-            grosorCableCatenaria,
-            largoPrefabSegmentoVia,
-            separacionPostesCatenaria,
-            alturaCableCatenaria);
+        ConfigurarRecursosVisuales(nuevoTramo);
         Vector3 tangIni = (puntosPreviewActual[1] - puntosPreviewActual[0]).normalized;
         nuevoTramo.Inicializar(
             puntosPreviewActual, tangIni, tangenteFinPreview, colorRielConstruido, tipoViaSeleccionada,
             controlP0Preview, controlP1Preview, controlP2Preview, controlP3Preview);
+        LimpiarPostesSobreVias(nuevoTramo);
         todosLosTramos.Add(nuevoTramo);
 
         if (tramoAnclaOrigen != null)
@@ -281,6 +472,9 @@ public class ConstructorVias : MonoBehaviour
             else tramoSnapDestino.tramosConectadosFin.Add(nuevoTramo);
         }
 
+        if (!RegistrarTramoEnRed(nuevoTramo))
+            Debug.LogError($"El tramo {nuevoTramo.name} quedó sin registro en la red de bloques.", nuevoTramo);
+
         // Si cerró contra una vía existente, soltar automáticamente el trazado
         if (tramoSnapDestino != null)
         {
@@ -295,6 +489,115 @@ public class ConstructorVias : MonoBehaviour
         ancladoEnFinDeTramo = true;
     }
 
+    public void LimpiarPostesSobreVias(TramoVia tramoEvaluado)
+    {
+        if (tramoEvaluado == null)
+            return;
+
+        const float distanciaMinimaCarrilMetros = 1.35f;
+        float distanciaMinimaCuadrada = distanciaMinimaCarrilMetros * distanciaMinimaCarrilMetros;
+        string prefijoPoste = prefabPosteCatenaria != null ? prefabPosteCatenaria.name : null;
+
+        List<Transform> hijos = new List<Transform>();
+        tramoEvaluado.GetComponentsInChildren(true, hijos);
+
+        for (int i = 0; i < hijos.Count; i++)
+        {
+            Transform candidato = hijos[i];
+            if (candidato == null || candidato == tramoEvaluado.transform)
+                continue;
+
+            bool esPoste = (!string.IsNullOrEmpty(prefijoPoste) &&
+                            candidato.name.StartsWith(prefijoPoste, StringComparison.OrdinalIgnoreCase)) ||
+                           candidato.name.IndexOf("poste", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!esPoste)
+                continue;
+
+            if (PosteInvadeOtraVia(candidato, tramoEvaluado, distanciaMinimaCuadrada))
+                Destroy(candidato.gameObject);
+        }
+    }
+
+    private bool PosteInvadeOtraVia(
+        Transform raizPoste,
+        TramoVia tramoPropio,
+        float distanciaMinimaCuadrada)
+    {
+        if (PuntoInvadeOtroTramo(raizPoste.position, tramoPropio, distanciaMinimaCuadrada))
+            return true;
+
+        for (int i = 0; i < raizPoste.childCount; i++)
+        {
+            Transform subPieza = raizPoste.GetChild(i);
+            if (subPieza != null &&
+                PuntoInvadeOtroTramo(subPieza.position, tramoPropio, distanciaMinimaCuadrada))
+                return true;
+        }
+
+        return false;
+    }
+
+    private bool PuntoInvadeOtroTramo(
+        Vector3 posicionPoste,
+        TramoVia tramoPropio,
+        float distanciaMinimaCuadrada)
+    {
+        for (int i = 0; i < todosLosTramos.Count; i++)
+        {
+            TramoVia otroTramo = todosLosTramos[i];
+            if (otroTramo == null || otroTramo == tramoPropio)
+                continue;
+
+            if (PuntoInvadeTramo(posicionPoste, otroTramo, distanciaMinimaCuadrada))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool PuntoInvadeTramo(
+        Vector3 punto,
+        TramoVia tramo,
+        float distanciaMinimaCuadrada)
+    {
+        if (tramo == null)
+            return false;
+
+        return DistanciaPlanoCuadradaAPolilinea(punto, tramo.puntosCarrilIda) < distanciaMinimaCuadrada ||
+               DistanciaPlanoCuadradaAPolilinea(punto, tramo.puntosCarrilVuelta) < distanciaMinimaCuadrada;
+    }
+
+    private static float DistanciaPlanoCuadradaAPolilinea(
+        Vector3 punto,
+        List<Vector3> polilinea)
+    {
+        if (polilinea == null || polilinea.Count == 0)
+            return float.PositiveInfinity;
+
+        Vector2 puntoPlano = new Vector2(punto.x, punto.z);
+        if (polilinea.Count == 1)
+            return (puntoPlano - new Vector2(polilinea[0].x, polilinea[0].z)).sqrMagnitude;
+
+        float distanciaMinima = float.PositiveInfinity;
+        for (int i = 0; i < polilinea.Count - 1; i++)
+        {
+            Vector2 inicio = new Vector2(polilinea[i].x, polilinea[i].z);
+            Vector2 delta = new Vector2(
+                polilinea[i + 1].x - polilinea[i].x,
+                polilinea[i + 1].z - polilinea[i].z);
+            float longitudCuadrada = delta.sqrMagnitude;
+            float proporcion = longitudCuadrada > 0f
+                ? Mathf.Clamp01(Vector2.Dot(puntoPlano - inicio, delta) / longitudCuadrada)
+                : 0f;
+            Vector2 proyeccion = inicio + delta * proporcion;
+            distanciaMinima = Mathf.Min(
+                distanciaMinima,
+                (puntoPlano - proyeccion).sqrMagnitude);
+        }
+
+        return distanciaMinima;
+    }
+
     // Devuelve la dirección de flujo con la que debe entrar un tramo nuevo al engancharse en el inicio o fin
     private Vector3 AplicarSnapExtremos(Vector3 pos, out Vector3 tangenteFlujo, out bool snapRealizado, out TramoVia tramoTocado, out bool enInicio)
     {
@@ -302,14 +605,16 @@ public class ConstructorVias : MonoBehaviour
         snapRealizado = false;
         tramoTocado = null;
         enInicio = true;
-        float radioSnap = 2.0f;
+        const float radioSnap = 2.0f;
 
         foreach (var tramo in todosLosTramos)
         {
+            if (tramo == null || tramo.puntosCurva == null || tramo.puntosCurva.Count < 2)
+                continue;
+
             Vector3 inicio = tramo.puntosCurva[0];
             Vector3 fin = tramo.puntosCurva[tramo.puntosCurva.Count - 1];
 
-            // Si te conectas al INICIO del primer tramo (ej. cerrando un círculo), debes entrar siguiendo su tangenteInicio
             if (DistanciaHorizontal(pos, inicio) < radioSnap)
             {
                 tangenteFlujo = tramo.tangenteInicio;
@@ -319,7 +624,6 @@ public class ConstructorVias : MonoBehaviour
                 return inicio;
             }
 
-            // Si te conectas al FIN de un tramo existente, sales siguiendo su tangenteFin
             if (DistanciaHorizontal(pos, fin) < radioSnap)
             {
                 tangenteFlujo = tramo.tangenteFin;
@@ -329,6 +633,7 @@ public class ConstructorVias : MonoBehaviour
                 return fin;
             }
         }
+
         return pos;
     }
 
@@ -364,6 +669,141 @@ public class ConstructorVias : MonoBehaviour
         longitudPreviewActual = 0f;
         tramoActualEsValido = false;
         previewLR.enabled = false;
+    }
+
+    private bool RegistrarGeometriaTramo(TramoVia tramo)
+    {
+        GestorRedBloques gestor = ResolverGestorRedBloques();
+        if (tramo.puntosCarrilIda == null || tramo.puntosCarrilIda.Count < 2)
+        {
+            Debug.LogError($"El tramo {tramo.name} no tiene puntos suficientes en el carril de ida.", tramo);
+            return false;
+        }
+
+        string idIda = tramo.ObtenerIdRedBloques();
+        if (!gestor.BloquesPorTramo.ContainsKey(idIda))
+        {
+            gestor.RegistrarTramo(
+                idIda,
+                tramo.puntosCarrilIda,
+                tramo.VelocidadMaximaMs,
+                tramo.Electrificado,
+                tramo.tipoVia == TipoVia.ViaSimple,
+                false,
+                tramo.ObtenerSentidoPreferente());
+        }
+
+        if (tramo.tipoVia == TipoVia.ViaDoble)
+        {
+            if (tramo.puntosCarrilVuelta == null || tramo.puntosCarrilVuelta.Count < 2)
+            {
+                Debug.LogError($"El tramo {tramo.name} no tiene puntos suficientes en el carril de vuelta.", tramo);
+                return false;
+            }
+
+            string idVuelta = tramo.ObtenerIdRedBloques(true);
+            if (!gestor.BloquesPorTramo.ContainsKey(idVuelta))
+            {
+                gestor.RegistrarTramo(
+                    idVuelta,
+                    tramo.puntosCarrilVuelta,
+                    tramo.VelocidadMaximaMs,
+                    tramo.Electrificado,
+                    false,
+                    false,
+                    tramo.ObtenerSentidoPreferente(true));
+            }
+        }
+
+        return true;
+    }
+
+    private bool AsegurarGeometriaRegistrada(TramoVia tramo)
+    {
+        GestorRedBloques gestor = ResolverGestorRedBloques();
+        if (tramo.tipoVia == TipoVia.ViaDoble)
+        {
+            return gestor.BloquesPorTramo.ContainsKey(tramo.ObtenerIdRedBloques()) &&
+                   gestor.BloquesPorTramo.ContainsKey(tramo.ObtenerIdRedBloques(true)) ||
+                   RegistrarGeometriaTramo(tramo);
+        }
+
+        return gestor.BloquesPorTramo.ContainsKey(tramo.ObtenerIdRedBloques()) ||
+               RegistrarGeometriaTramo(tramo);
+    }
+
+    private void ConectarExtremosRegistrados(TramoVia tramo)
+    {
+        if (!AsegurarGeometriaRegistrada(tramo))
+            return;
+
+        for (int i = 0; i < tramo.tramosConectadosInicio.Count; i++)
+            ConectarConVecino(tramo, false, tramo.tramosConectadosInicio[i]);
+        for (int i = 0; i < tramo.tramosConectadosFin.Count; i++)
+            ConectarConVecino(tramo, true, tramo.tramosConectadosFin[i]);
+    }
+
+    private void ConectarConVecino(TramoVia tramo, bool extremoFinal, TramoVia vecino)
+    {
+        if (vecino == null || vecino == tramo ||
+            !AsegurarGeometriaRegistrada(tramo) ||
+            !AsegurarGeometriaRegistrada(vecino))
+            return;
+
+        Vector3 puntoConexion = ObtenerExtremoCentro(tramo, extremoFinal);
+        bool extremoFinalVecino =
+            Vector3.Distance(puntoConexion, ObtenerExtremoCentro(vecino, true)) <
+            Vector3.Distance(puntoConexion, ObtenerExtremoCentro(vecino, false));
+
+        GestorRedBloques gestor = ResolverGestorRedBloques();
+        float distanciaMaxima = Mathf.Max(0.5f, ConfiguracionEscala.SeparacionCarriles * 0.75f);
+        int carrilesTramo = tramo.tipoVia == TipoVia.ViaDoble ? 2 : 1;
+        int carrilesVecino = vecino.tipoVia == TipoVia.ViaDoble ? 2 : 1;
+        for (int carrilTramo = 0; carrilTramo < carrilesTramo; carrilTramo++)
+        {
+            string idTramo = tramo.ObtenerIdRedBloques(carrilTramo == 1);
+            Vector3 extremoTramo = ObtenerExtremoCarril(tramo, carrilTramo, extremoFinal);
+            for (int carrilVecino = 0; carrilVecino < carrilesVecino; carrilVecino++)
+            {
+                string idVecino = vecino.ObtenerIdRedBloques(carrilVecino == 1);
+                Vector3 extremoVecino = ObtenerExtremoCarril(vecino, carrilVecino, extremoFinalVecino);
+                if (Vector3.Distance(extremoTramo, extremoVecino) <= distanciaMaxima)
+                {
+                    gestor.ConectarTramos(
+                        idTramo,
+                        extremoFinal,
+                        idVecino,
+                        extremoFinalVecino);
+                }
+            }
+        }
+    }
+
+    private GestorRedBloques ResolverGestorRedBloques()
+    {
+        if (gestorRedBloques != null)
+            return gestorRedBloques;
+
+        gestorRedBloques = GetComponent<GestorRedBloques>();
+        if (gestorRedBloques == null)
+            gestorRedBloques = FindFirstObjectByType<GestorRedBloques>();
+        if (gestorRedBloques == null)
+            gestorRedBloques = gameObject.AddComponent<GestorRedBloques>();
+
+        return gestorRedBloques;
+    }
+
+    private static Vector3 ObtenerExtremoCentro(TramoVia tramo, bool extremoFinal)
+    {
+        return tramo.puntosCentro[extremoFinal ? tramo.puntosCentro.Count - 1 : 0];
+    }
+
+    private static Vector3 ObtenerExtremoCarril(TramoVia tramo, int indiceCarril, bool extremoFinal)
+    {
+        List<Vector3> puntos = indiceCarril == 1 && tramo.tipoVia == TipoVia.ViaDoble
+            ? tramo.puntosCarrilVuelta
+            : tramo.puntosCarrilIda;
+        return puntos[extremoFinal ? puntos.Count - 1 : 0];
     }
 
     public string ObtenerEstadoTexto()

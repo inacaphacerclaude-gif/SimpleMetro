@@ -1,9 +1,12 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
 public class CruceX : MonoBehaviour
 {
-    [Header("Anclajes del prefab (en X = ±2.0, Z = ±10.0, Y = 0)")]
+    [SerializeField] private string idRedBloques;
+
+    [Header("Anclajes del prefab (en X = ±2.0, Z = ±10.0)")]
     public Transform entradaCarril1;
     public Transform salidaCarril1;
     public Transform entradaCarril2;
@@ -15,21 +18,26 @@ public class CruceX : MonoBehaviour
     [SerializeField] private Transform[] waypointsCruzadoAnden2 = new Transform[0];
     [SerializeField] private Transform[] waypointsCruzadoAnden1 = new Transform[0];
 
-    [Header("Estado de ocupación")]
-    public bool trenEnAnden1;
-    public bool trenEnAnden2;
-    public bool ocupadoPorTren;
     [HideInInspector] public TramoVia tramoAsociado;
 
     private bool mallaCentrada;
-    private Tren trenAsignadoAnden1;
-    private Tren trenAsignadoAnden2;
-    private Tren trenOcupandoCruce;
+    public string IdRedBloques
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(idRedBloques))
+                idRedBloques = Guid.NewGuid().ToString("N");
+            return idRedBloques;
+        }
+    }
+
+    public void GenerarNuevoIdRedBloques()
+    {
+        idRedBloques = Guid.NewGuid().ToString("N");
+    }
 
     private void Awake()
     {
-        ocupadoPorTren = false;
-        trenOcupandoCruce = null;
         CentrarMallaEnOrigen();
     }
 
@@ -103,9 +111,25 @@ public class CruceX : MonoBehaviour
         entradaCarril2 != null &&
         salidaCarril2 != null;
 
-    public List<Vector3> ObtenerRutaAnden(int anden, bool sentidoInverso = false)
+    public void CrearAnclajesPredeterminados()
     {
-        return ObtenerRuta(1, anden, sentidoInverso);
+        float alturaRiel = ConfiguracionEscala.AlturaRielSobreSuelo;
+        if (entradaCarril1 == null)
+            entradaCarril1 = CrearAnclaje("Entrada_Carril1", -2f, alturaRiel, -10f);
+        if (salidaCarril1 == null)
+            salidaCarril1 = CrearAnclaje("Salida_Carril1", -2f, alturaRiel, 10f);
+        if (entradaCarril2 == null)
+            entradaCarril2 = CrearAnclaje("Entrada_Carril2", 2f, alturaRiel, -10f);
+        if (salidaCarril2 == null)
+            salidaCarril2 = CrearAnclaje("Salida_Carril2", 2f, alturaRiel, 10f);
+    }
+
+    private Transform CrearAnclaje(string nombre, float x, float y, float z)
+    {
+        Transform anclaje = new GameObject(nombre).transform;
+        anclaje.SetParent(transform, false);
+        anclaje.localPosition = new Vector3(x, y, z);
+        return anclaje;
     }
 
     public List<Vector3> ObtenerRuta(int carrilOrigen, int carrilDestino, bool sentidoInverso = false)
@@ -139,70 +163,4 @@ public class CruceX : MonoBehaviour
         return ruta;
     }
 
-    public int SolicitarAnden(Tren tren)
-    {
-        if (tren == null) return 0;
-        if (trenAsignadoAnden1 == tren) return 1;
-        if (trenAsignadoAnden2 == tren) return 2;
-
-        if (!trenEnAnden1)
-        {
-            trenAsignadoAnden1 = tren;
-            trenEnAnden1 = true;
-            return 1;
-        }
-        if (!trenEnAnden2)
-        {
-            trenAsignadoAnden2 = tren;
-            trenEnAnden2 = true;
-            return 2;
-        }
-        return 0;
-    }
-
-    public void LiberarAnden(Tren tren)
-    {
-        if (trenAsignadoAnden1 == tren)
-        {
-            trenAsignadoAnden1 = null;
-            trenEnAnden1 = false;
-        }
-        if (trenAsignadoAnden2 == tren)
-        {
-            trenAsignadoAnden2 = null;
-            trenEnAnden2 = false;
-        }
-    }
-
-    public bool IntentarReservarCruce(Tren tren)
-    {
-        if (tren == null || (ocupadoPorTren && trenOcupandoCruce != tren))
-            return false;
-
-        trenOcupandoCruce = tren;
-        ocupadoPorTren = true;
-        return true;
-    }
-
-    public void LiberarCruce(Tren tren)
-    {
-        if (trenOcupandoCruce != tren)
-            return;
-
-        trenOcupandoCruce = null;
-        ocupadoPorTren = false;
-    }
-
-    public bool EstaOcupadoPorOtroTren(Tren tren)
-    {
-        return ocupadoPorTren && trenOcupandoCruce != tren;
-    }
-
-    public bool EstaConectadoA(TramoVia tramo)
-    {
-        return tramo != null &&
-               tramo == tramoAsociado &&
-               tramo.tipoVia == TipoVia.ViaDoble &&
-               TieneAnclajes;
-    }
 }

@@ -19,6 +19,9 @@ public class ConstructorEstaciones : MonoBehaviour
     private Vector3 centroPreviewMalla;
     private float desplazamientoPreviewMalla = float.NaN;
     private ConstructorCruces constructorCruces;
+    private string mensajePreview = "Acerca el cursor a una vía.";
+
+    public string MensajePreview => mensajePreview;
 
     void Awake()
     {
@@ -55,6 +58,7 @@ public class ConstructorEstaciones : MonoBehaviour
         {
             previewEstacion.SetActive(false);
             posicionValida = false;
+            EstablecerMensajePreview("Acerca el cursor a una vía.");
             return;
         }
 
@@ -76,14 +80,53 @@ public class ConstructorEstaciones : MonoBehaviour
         bool sinEstacionPrevia = tramoDetectado.estacionEnTramo == null;
         bool dineroSuficiente = presupuesto >= costoEstacion;
 
+        bool proyeccionValida = TramoVia.ObtenerProyeccionMasCercana(
+            tramoDetectado.puntosCentro,
+            posEnganche,
+            radioEngancheVia,
+            out _,
+            out _,
+            out float distanciaEnTramo);
+        float mitadLargoEstacion = ConfiguracionEscala.LargoEstacion * 0.5f;
+        bool cabeEnTramo = proyeccionValida &&
+            distanciaEnTramo >= mitadLargoEstacion &&
+            tramoDetectado.longitudMetros - distanciaEnTramo >= mitadLargoEstacion;
+
+        bool sinEstacionSolapada = true;
+        for (int i = 0; i < todasLasEstaciones.Count; i++)
+        {
+            Estacion estacion = todasLasEstaciones[i];
+            if (estacion != null &&
+                DistanciaHorizontal(estacion.transform.position, posEnganche) <
+                    ConfiguracionEscala.LargoEstacion)
+            {
+                sinEstacionSolapada = false;
+                break;
+            }
+        }
+
         bool curvaturaValida =
             tramoDetectado.ObtenerRadioEnPunto(posEnganche) >= ConfiguracionEscala.RadioMinimoCurvaEstacion;
-        float separacionCruce = ConfiguracionEscala.LargoEstacion * 0.5f +
-            (ConfiguracionEscala.DistanciaInicioAgujas - ConfiguracionEscala.DistanciaBordeAgujas) * 0.5f;
+        float separacionCruce = ConfiguracionEscala.DistanciaMinimaEstacionCruce;
         bool sinCruceEnAnden = constructorCruces == null ||
             !constructorCruces.HayCruceEnRadio(posEnganche, separacionCruce);
         posicionValida = sinEstacionPrevia && dineroSuficiente && curvaturaValida &&
-                         sinCruceEnAnden;
+                         sinCruceEnAnden && cabeEnTramo && sinEstacionSolapada;
+        string mensaje = posicionValida
+            ? "Estación válida. Haz clic para construir."
+            : !cabeEnTramo
+                ? "El andén de 110 m no cabe dentro de los extremos libres del tramo."
+                : !sinEstacionSolapada
+                    ? "Demasiado cerca de otra estación."
+                    : !sinEstacionPrevia
+                        ? "Ya existe una estación en este tramo."
+                        : !curvaturaValida
+                            ? "La vía tiene demasiada curvatura para una estación."
+                            : !sinCruceEnAnden
+                                ? "El andén se superpone con un Cruce X."
+                                : "Presupuesto insuficiente para construir la estación.";
+        EstablecerMensajePreview(mensaje);
+
         Color col = posicionValida ? new Color(0.1f, 0.9f, 0.2f, 0.6f) : new Color(0.95f, 0.15f, 0.15f, 0.6f);
         foreach (Renderer previewRenderer in previewRenderers)
         {
@@ -95,7 +138,26 @@ public class ConstructorEstaciones : MonoBehaviour
 
     public void IntentarConstruirEstacion(ref float presupuesto)
     {
-        if (!posicionValida || tramoDetectado == null) return;
+        if (!posicionValida || tramoDetectado == null)
+        {
+            if (!string.IsNullOrEmpty(mensajePreview))
+                Debug.LogWarning(mensajePreview, this);
+            return;
+        }
+
+        if (!TramoVia.ObtenerProyeccionMasCercana(
+                tramoDetectado.puntosCentro,
+                posEnganche,
+                float.MaxValue,
+                out _,
+                out _,
+                out float distanciaEnTramo))
+        {
+            Debug.LogError(
+                $"No se pudo proyectar la estación sobre la vía {tramoDetectado.name}.",
+                this);
+            return;
+        }
 
         presupuesto -= costoEstacion;
 
@@ -113,9 +175,37 @@ public class ConstructorEstaciones : MonoBehaviour
         est.nombreEstacion = $"Estación {todasLasEstaciones.Count + 1}";
         est.tramoAsociado = tramoDetectado;
         tramoDetectado.estacionEnTramo = est;
+        GestorRedBloques gestorRedBloques = FindFirstObjectByType<GestorRedBloques>();
+        if (gestorRedBloques != null)
+        {
+            float mitadEstacion = ConfiguracionEscala.LargoEstacion * 0.5f;
+            float inicioAnden = distanciaEnTramo - mitadEstacion;
+            float finAnden = distanciaEnTramo + mitadEstacion;
+            gestorRedBloques.MarcarBloquesDeTramoComoAnden(
+                tramoDetectado.ObtenerIdRedBloques(),
+                inicioAnden,
+                finAnden);
+            if (tramoDetectado.tipoVia == TipoVia.ViaDoble)
+            {
+                gestorRedBloques.MarcarBloquesDeTramoComoAnden(
+                    tramoDetectado.ObtenerIdRedBloques(true),
+                    inicioAnden,
+                    finAnden);
+            }
+        }
         todasLasEstaciones.Add(est);
 
         Debug.Log($"Construida {est.nombreEstacion} con 2 andenes visibles.");
+    }
+
+    private void EstablecerMensajePreview(string mensaje)
+    {
+        if (mensajePreview == mensaje)
+            return;
+
+        mensajePreview = mensaje;
+        if (!posicionValida)
+            Debug.LogWarning(mensajePreview, this);
     }
 
     private float ObtenerDesplazamientoLateral(TipoVia tipoVia)
@@ -154,37 +244,40 @@ public class ConstructorEstaciones : MonoBehaviour
 
         List<float> distancias = new List<float>(puntos.Count) { 0f };
         for (int i = 1; i < puntos.Count; i++)
-            distancias.Add(distancias[i - 1] + DistanciaHorizontal(puntos[i - 1], puntos[i]));
+            distancias.Add(distancias[i - 1] + Vector3.Distance(puntos[i - 1], puntos[i]));
         if (distancias[distancias.Count - 1] <= 0.0001f)
         {
             Debug.LogError($"No se pudo construir el andén curvo de {tramo.name}: la vía no tiene longitud.");
             return;
         }
 
-        int indiceCentro = 0;
-        float distanciaCentro = float.PositiveInfinity;
-        for (int i = 0; i < puntos.Count; i++)
+        if (!TramoVia.ObtenerProyeccionMasCercana(
+                puntos,
+                centroEstacion,
+                float.MaxValue,
+                out _,
+                out _,
+                out float distanciaCentroRuta))
         {
-            float distancia = DistanciaHorizontal(puntos[i], centroEstacion);
-            if (distancia < distanciaCentro)
-            {
-                distanciaCentro = distancia;
-                indiceCentro = i;
-            }
+            Debug.LogError($"No se pudo proyectar la estación sobre la vía {tramo.name}.");
+            return;
         }
 
         int segmentos = Mathf.CeilToInt(ConfiguracionEscala.LargoEstacion / 0.5f);
         List<Vector3> vertices = new List<Vector3>((segmentos + 1) * 4);
         List<int> triangulos = new List<int>(segmentos * 24 + 12);
         float mitadAncho = ConfiguracionEscala.AnchoPlataforma * 0.5f;
-        float distanciaCentroRuta = distancias[indiceCentro];
+        float longitudTramo = distancias[distancias.Count - 1];
 
         for (int i = 0; i <= segmentos; i++)
         {
             float desplazamientoLongitudinal =
                 -ConfiguracionEscala.LargoEstacion * 0.5f +
                 ConfiguracionEscala.LargoEstacion * i / segmentos;
-            float distanciaRuta = distanciaCentroRuta + desplazamientoLongitudinal;
+            float distanciaRuta = Mathf.Clamp(
+                distanciaCentroRuta + desplazamientoLongitudinal,
+                0f,
+                longitudTramo);
             Vector3 punto = ObtenerPuntoRuta(puntos, distancias, distanciaRuta);
             Vector3 tangente = ObtenerTangenteRuta(puntos, distancias, distanciaRuta);
             Vector3 lateral = Vector3.Cross(Vector3.up, tangente).normalized;

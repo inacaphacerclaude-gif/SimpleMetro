@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -6,9 +7,60 @@ public enum TipoVia { ViaSimple, ViaDoble }
 
 public class TramoVia : MonoBehaviour
 {
+    private static Material materialLineaCompartido;
+
+    public static Material MaterialLineaCompartido
+    {
+        get
+        {
+            if (materialLineaCompartido == null)
+            {
+                Shader shader = Shader.Find("Sprites/Default");
+                if (shader == null)
+                    throw new InvalidOperationException("No se encontró el shader Sprites/Default.");
+
+                materialLineaCompartido = new Material(shader)
+                {
+                    name = "MaterialLineaCompartido"
+                };
+            }
+
+            return materialLineaCompartido;
+        }
+    }
+
+    public sealed class ConexionInterior
+    {
+        public TramoVia TramoDestino { get; }
+        public Vector3 PuntoOrigen { get; }
+        public Vector3 PuntoDestino { get; }
+        public List<Vector3> Geometria { get; }
+
+        public ConexionInterior(
+            TramoVia tramoDestino,
+            Vector3 puntoOrigen,
+            Vector3 puntoDestino,
+            List<Vector3> geometria)
+        {
+            TramoDestino = tramoDestino;
+            PuntoOrigen = puntoOrigen;
+            PuntoDestino = puntoDestino;
+            Geometria = new List<Vector3>(geometria);
+        }
+    }
+
+    [SerializeField] private string idRedBloques;
+    [SerializeField, Min(0f)] private float velocidadMaximaMs =
+        ConfiguracionEscala.VelocidadMaximaEstandar;
+    [SerializeField] private bool electrificado = true;
+
     public TipoVia tipoVia = TipoVia.ViaSimple;
     public float longitudMetros;
     public float separacionCarriles = ConfiguracionEscala.SeparacionCarriles;
+    public int SentidoPreferente = 1;
+    public string IdRedBloques => idRedBloques;
+    public float VelocidadMaximaMs => velocidadMaximaMs;
+    public bool Electrificado => electrificado;
 
     public Vector3 p0, p1, p2, p3;
     public Vector3 tangenteInicio;
@@ -21,6 +73,7 @@ public class TramoVia : MonoBehaviour
 
     public List<TramoVia> tramosConectadosInicio = new List<TramoVia>();
     public List<TramoVia> tramosConectadosFin = new List<TramoVia>();
+    public readonly List<ConexionInterior> conexionesInteriores = new List<ConexionInterior>();
 
     public Estacion estacionEnTramo;
 
@@ -31,9 +84,8 @@ public class TramoVia : MonoBehaviour
     [SerializeField] private float largoPrefabSegmentoVia = 10f;
     [SerializeField] private float distanciaPostesCatenaria = 25f;
     [SerializeField] private float alturaCableCatenaria = 4.5f;
+    [SerializeField, Min(2.2f)] private float margenExteriorPostes = 2.2f;
 
-    private LineRenderer lrIda;
-    private LineRenderer lrVuelta;
     // --- Vía con modelos 3D: módulos a escala fija, combinados en pocas mallas ---
     private class CarrilVia
     {
@@ -61,6 +113,33 @@ public class TramoVia : MonoBehaviour
     private static bool avisoLecturaMostrado = false;
     private readonly List<GameObject> postesCatenaria = new List<GameObject>();
 
+    public void ConfigurarRedBloques(float velocidadLimiteMs, bool estaElectrificado)
+    {
+        if (float.IsNaN(velocidadLimiteMs) ||
+            float.IsInfinity(velocidadLimiteMs) ||
+            velocidadLimiteMs < 0f)
+            throw new ArgumentOutOfRangeException(nameof(velocidadLimiteMs));
+
+        velocidadMaximaMs = velocidadLimiteMs;
+        electrificado = estaElectrificado;
+        AsegurarIdRedBloques();
+    }
+
+    public string ObtenerIdRedBloques(bool carrilVuelta = false)
+    {
+        AsegurarIdRedBloques();
+        if (tipoVia == TipoVia.ViaSimple)
+            return idRedBloques;
+
+        return idRedBloques + (carrilVuelta ? "_VUELTA" : "_IDA");
+    }
+
+    private void AsegurarIdRedBloques()
+    {
+        if (string.IsNullOrWhiteSpace(idRedBloques))
+            idRedBloques = Guid.NewGuid().ToString("N");
+    }
+
     public void ConfigurarRecursosVisuales(
         GameObject segmentoVia,
         GameObject posteCatenaria,
@@ -68,7 +147,8 @@ public class TramoVia : MonoBehaviour
         float grosorCable,
         float largoSegmento,
         float separacionPostes,
-        float alturaCable)
+        float alturaCable,
+        float margenExteriorPostes = 2.2f)
     {
         prefabSegmentoVia = segmentoVia;
         prefabPosteCatenaria = posteCatenaria;
@@ -77,11 +157,40 @@ public class TramoVia : MonoBehaviour
         largoPrefabSegmentoVia = Mathf.Max(0.01f, largoSegmento);
         distanciaPostesCatenaria = Mathf.Max(1f, separacionPostes);
         alturaCableCatenaria = alturaCable;
+        this.margenExteriorPostes = Mathf.Max(2.2f, margenExteriorPostes);
+    }
+
+    public int ObtenerSentidoPreferente(bool carrilVuelta = false)
+    {
+        if (tipoVia == TipoVia.ViaSimple)
+            return 0;
+        return carrilVuelta ? -SentidoPreferente : SentidoPreferente;
+    }
+
+    public void RegistrarConexionInterior(
+        TramoVia tramoDestino,
+        Vector3 puntoOrigen,
+        Vector3 puntoDestino,
+        List<Vector3> geometria)
+    {
+        if (tramoDestino == null)
+            throw new ArgumentNullException(nameof(tramoDestino));
+        if (geometria == null || geometria.Count < 2)
+            throw new ArgumentException("La conexión debe tener al menos dos puntos.", nameof(geometria));
+
+        conexionesInteriores.Add(new ConexionInterior(
+            tramoDestino,
+            puntoOrigen,
+            puntoDestino,
+            geometria));
     }
 
     public void Inicializar(List<Vector3> puntos, Vector3 tangIni, Vector3 tangFin, Color color, TipoVia tipo)
     {
         tipoVia = tipo;
+        SentidoPreferente = tipo == TipoVia.ViaSimple
+            ? 0
+            : (SentidoPreferente < 0 ? -1 : 1);
         separacionCarriles = ConfiguracionEscala.SeparacionCarriles;
         tangenteInicio = tangIni;
         tangenteFin = tangFin;
@@ -153,19 +262,6 @@ public class TramoVia : MonoBehaviour
         p3 = controlP3;
     }
 
-    public void Inicializar(TipoVia tipo, Vector3 a, Vector3 b, Vector3 c, Vector3 d, int resolucion = 32)
-    {
-        resolucion = Mathf.Max(resolucion, ObtenerResolucionMuestreo(a, b, c, d));
-        List<Vector3> pts = new List<Vector3>();
-        p0 = a; p1 = b; p2 = c; p3 = d;
-        for (int i = 0; i <= resolucion; i++)
-            pts.Add(EvaluarBezier(i / (float)resolucion));
-
-        Vector3 tIni = EvaluarTangente(0f).normalized;
-        Vector3 tFin = EvaluarTangente(1f).normalized;
-        Inicializar(pts, tIni, tFin, new Color(0.22f, 0.24f, 0.28f), tipo, a, b, c, d);
-    }
-
     private void CrearVisuales(Color colorRiel)
     {
         if (colorRiel.a <= 0.01f) colorRiel = new Color(0.22f, 0.24f, 0.28f);
@@ -176,7 +272,7 @@ public class TramoVia : MonoBehaviour
         {
             GameObject objIda = new GameObject("Riel_Principal");
             objIda.transform.SetParent(transform);
-            lrIda = objIda.AddComponent<LineRenderer>();
+            LineRenderer lrIda = objIda.AddComponent<LineRenderer>();
             ConfigurarLR(lrIda, puntosCarrilIda, colorRiel);
         }
 
@@ -188,7 +284,7 @@ public class TramoVia : MonoBehaviour
             {
                 GameObject objVuelta = new GameObject("Riel_Paralelo");
                 objVuelta.transform.SetParent(transform);
-                lrVuelta = objVuelta.AddComponent<LineRenderer>();
+                LineRenderer lrVuelta = objVuelta.AddComponent<LineRenderer>();
                 ConfigurarLR(lrVuelta, puntosCarrilVuelta, colorRiel);
             }
         }
@@ -396,6 +492,14 @@ public class TramoVia : MonoBehaviour
         foreach (CarrilVia c in carrilesVia)
             foreach (Mesh m in c.mallas)
                 if (m != null) Destroy(m);
+
+        GestorRedBloques gestor = FindFirstObjectByType<GestorRedBloques>();
+        if (gestor == null || string.IsNullOrWhiteSpace(idRedBloques))
+            return;
+
+        gestor.EliminarTramo(ObtenerIdRedBloques());
+        if (tipoVia == TipoVia.ViaDoble)
+            gestor.EliminarTramo(ObtenerIdRedBloques(true));
     }
 
     public void OcultarVisualesBajoCruce(Vector3 centro, Vector3 direccion, float largo)
@@ -457,22 +561,40 @@ public class TramoVia : MonoBehaviour
 
         if (prefabPosteCatenaria != null)
         {
+            float mediaAnchuraPoste = ObtenerMediaAnchuraLocalPoste(prefabPosteCatenaria);
+            float distanciaExterior = (tipoVia == TipoVia.ViaDoble
+                ? separacionCarriles * 0.5f
+                : 0f) + margenExteriorPostes;
+            float escalaAncho = distanciaExterior / mediaAnchuraPoste;
+            Vector3 escalaPrefab = prefabPosteCatenaria.transform.localScale;
+
             for (int i = 0; i < posicionesPostes.Count; i++)
             {
                 Vector3 posicionBase = posicionesPostes[i];
                 Vector3 direccion = direccionesPostes[i];
                 Vector3 derecha = Vector3.Cross(Vector3.up, direccion).normalized;
 
-                Vector3 posDerecha = posicionBase + derecha * ConfiguracionEscala.OffsetLateralPoste;
-                posDerecha.y = ConfiguracionEscala.AlturaRielSobreSuelo;
-                GameObject posteDer = Instantiate(prefabPosteCatenaria, posDerecha, Quaternion.LookRotation(direccion), transform);
-                postesCatenaria.Add(posteDer);
+                // El mástil del prefab está en +X local y el brazo se extiende hacia el origen.
+                Quaternion rotacionDerecha = Quaternion.LookRotation(
+                    Vector3.Cross(derecha, Vector3.up),
+                    Vector3.up);
+                GameObject poste = Instantiate(prefabPosteCatenaria, posicionBase, rotacionDerecha, transform);
+                poste.transform.localScale = new Vector3(
+                    escalaAncho,
+                    escalaPrefab.y,
+                    escalaPrefab.z);
+                postesCatenaria.Add(poste);
 
                 if (tipoVia == TipoVia.ViaDoble)
                 {
-                    Vector3 posIzquierda = posicionBase - derecha * ConfiguracionEscala.OffsetLateralPoste;
-                    posIzquierda.y = ConfiguracionEscala.AlturaRielSobreSuelo;
-                    GameObject posteIzq = Instantiate(prefabPosteCatenaria, posIzquierda, Quaternion.LookRotation(-direccion), transform);
+                    Quaternion rotacionIzquierda = Quaternion.LookRotation(
+                        Vector3.Cross(-derecha, Vector3.up),
+                        Vector3.up);
+                    GameObject posteIzq = Instantiate(prefabPosteCatenaria, posicionBase, rotacionIzquierda, transform);
+                    posteIzq.transform.localScale = new Vector3(
+                        escalaAncho,
+                        escalaPrefab.y,
+                        escalaPrefab.z);
                     postesCatenaria.Add(posteIzq);
                 }
             }
@@ -480,22 +602,93 @@ public class TramoVia : MonoBehaviour
 
         if (posicionesPostes.Count < 2) return;
 
-        GameObject objetoCable = new GameObject("Cable_Catenaria");
+        if (tipoVia == TipoVia.ViaDoble)
+        {
+            CrearCableCatenaria(
+                ObtenerPuntosCadaDistancia(puntosCarrilIda, distanciaPostesCatenaria),
+                "Cable_Catenaria_Ida");
+            CrearCableCatenaria(
+                ObtenerPuntosCadaDistancia(puntosCarrilVuelta, distanciaPostesCatenaria),
+                "Cable_Catenaria_Vuelta");
+        }
+        else
+        {
+            CrearCableCatenaria(posicionesPostes, "Cable_Catenaria");
+        }
+    }
+
+    private void CrearCableCatenaria(List<Vector3> puntos, string nombre)
+    {
+        if (puntos == null || puntos.Count < 2)
+            return;
+
+        GameObject objetoCable = new GameObject(nombre);
         objetoCable.transform.SetParent(transform);
         LineRenderer cable = objetoCable.AddComponent<LineRenderer>();
         cable.useWorldSpace = true;
         cable.startWidth = grosorCableCatenaria;
         cable.endWidth = grosorCableCatenaria;
-        cable.positionCount = posicionesPostes.Count;
-        cable.material = materialCableCatenaria != null
+        cable.positionCount = puntos.Count;
+        cable.sharedMaterial = materialCableCatenaria != null
             ? materialCableCatenaria
-            : new Material(Shader.Find("Sprites/Default"));
+            : MaterialLineaCompartido;
 
-        for (int i = 0; i < posicionesPostes.Count; i++)
+        for (int i = 0; i < puntos.Count; i++)
             cable.SetPosition(i, new Vector3(
-                posicionesPostes[i].x,
+                puntos[i].x,
                 alturaCableCatenaria,
-                posicionesPostes[i].z));
+                puntos[i].z));
+    }
+
+    private static float ObtenerMediaAnchuraLocalPoste(GameObject prefab)
+    {
+        float maximoX = 0f;
+        Matrix4x4 raizInversa = prefab.transform.worldToLocalMatrix;
+        MeshFilter[] filtros = prefab.GetComponentsInChildren<MeshFilter>(true);
+        foreach (MeshFilter filtro in filtros)
+        {
+            if (filtro.sharedMesh == null)
+                continue;
+
+            Matrix4x4 local = raizInversa * filtro.transform.localToWorldMatrix;
+            Bounds bounds = filtro.sharedMesh.bounds;
+            for (int x = -1; x <= 1; x += 2)
+            {
+                for (int y = -1; y <= 1; y += 2)
+                {
+                    for (int z = -1; z <= 1; z += 2)
+                    {
+                        Vector3 esquina = bounds.center +
+                            Vector3.Scale(bounds.extents, new Vector3(x, y, z));
+                        maximoX = Mathf.Max(maximoX, Mathf.Abs(local.MultiplyPoint3x4(esquina).x));
+                    }
+                }
+            }
+        }
+
+        if (maximoX <= 0.0001f)
+        {
+            foreach (Renderer renderer in prefab.GetComponentsInChildren<Renderer>(true))
+            {
+                Bounds bounds = renderer.bounds;
+                for (int x = -1; x <= 1; x += 2)
+                {
+                    for (int y = -1; y <= 1; y += 2)
+                    {
+                        for (int z = -1; z <= 1; z += 2)
+                        {
+                            Vector3 esquina = bounds.center +
+                                Vector3.Scale(bounds.extents, new Vector3(x, y, z));
+                            maximoX = Mathf.Max(
+                                maximoX,
+                                Mathf.Abs(raizInversa.MultiplyPoint3x4(esquina).x));
+                        }
+                    }
+                }
+            }
+        }
+
+        return Mathf.Max(0.01f, maximoX);
     }
 
     private List<Vector3> ObtenerPuntosCadaDistancia(List<Vector3> puntos, float separacion)
@@ -546,7 +739,7 @@ public class TramoVia : MonoBehaviour
     {
         lr.startWidth = ConfiguracionEscala.AnchoRiel;
         lr.endWidth = ConfiguracionEscala.AnchoRiel;
-        lr.material = new Material(Shader.Find("Sprites/Default"));
+        lr.sharedMaterial = MaterialLineaCompartido;
         lr.startColor = color;
         lr.endColor = color;
         lr.positionCount = pts.Count;
@@ -561,29 +754,6 @@ public class TramoVia : MonoBehaviour
                (3f * u * u * t * p1) +
                (3f * u * t * t * p2) +
                (t * t * t * p3);
-    }
-
-    public Vector3 EvaluarTangente(float t)
-    {
-        float u = 1f - t;
-        return (3f * u * u * (p1 - p0)) +
-               (6f * u * t * (p2 - p1)) +
-               (3f * t * t * (p3 - p2));
-    }
-
-    public float ObtenerRadioCurvaturaMinimo()
-    {
-        int segmentos = ObtenerResolucionMuestreo(p0, p1, p2, p3);
-        float radioMinimo = float.MaxValue;
-
-        for (int i = 0; i <= segmentos; i++)
-        {
-            float radio = ObtenerRadioEnParametro(p0, p1, p2, p3, i / (float)segmentos);
-            if (radio < radioMinimo)
-                radioMinimo = radio;
-        }
-
-        return radioMinimo;
     }
 
     public float ObtenerRadioEnPunto(Vector3 posMundo)
@@ -680,25 +850,62 @@ public class TramoVia : MonoBehaviour
 
     public bool ObtenerPuntoMasCercano(Vector3 posMundo, float radioMax, out Vector3 puntoExacto, out Vector3 direccion)
     {
+        return ObtenerProyeccionMasCercana(
+            puntosCentro,
+            posMundo,
+            radioMax,
+            out puntoExacto,
+            out direccion,
+            out _);
+    }
+
+    public static bool ObtenerProyeccionMasCercana(
+        List<Vector3> puntos,
+        Vector3 posMundo,
+        float radioMax,
+        out Vector3 puntoExacto,
+        out Vector3 direccion,
+        out float distanciaDesdeInicio)
+    {
         puntoExacto = Vector3.zero;
         direccion = Vector3.forward;
-        float mejorDist = radioMax;
-        bool encontrado = false;
+        distanciaDesdeInicio = 0f;
+        if (puntos == null || puntos.Count < 2 || radioMax < 0f)
+            return false;
 
-        for (int i = 0; i < puntosCentro.Count; i++)
+        float mejorDistanciaCuadrada = radioMax * radioMax;
+        float distanciaAcumulada = 0f;
+        bool encontrado = false;
+        for (int i = 1; i < puntos.Count; i++)
         {
-            float d = Vector3.Distance(new Vector3(posMundo.x, 0, posMundo.z), new Vector3(puntosCentro[i].x, 0, puntosCentro[i].z));
-            if (d < mejorDist)
+            Vector3 inicio = puntos[i - 1];
+            Vector3 delta = puntos[i] - inicio;
+            Vector2 inicioPlano = new Vector2(inicio.x, inicio.z);
+            Vector2 deltaPlano = new Vector2(delta.x, delta.z);
+            float longitudCuadradaPlano = deltaPlano.sqrMagnitude;
+            if (longitudCuadradaPlano <= 0.000001f)
             {
-                mejorDist = d;
-                puntoExacto = puntosCentro[i];
-                if (i < puntosCentro.Count - 1)
-                    direccion = (puntosCentro[i + 1] - puntosCentro[i]).normalized;
-                else if (i > 0)
-                    direccion = (puntosCentro[i] - puntosCentro[i - 1]).normalized;
+                distanciaAcumulada += delta.magnitude;
+                continue;
+            }
+
+            float proporcion = Mathf.Clamp01(Vector2.Dot(
+                new Vector2(posMundo.x, posMundo.z) - inicioPlano,
+                deltaPlano) / longitudCuadradaPlano);
+            Vector3 proyeccion = inicio + delta * proporcion;
+            float distanciaCuadrada = DistanciaHorizontalCuadrada(posMundo, proyeccion);
+            if (distanciaCuadrada < mejorDistanciaCuadrada)
+            {
+                mejorDistanciaCuadrada = distanciaCuadrada;
+                puntoExacto = proyeccion;
+                direccion = delta.normalized;
+                distanciaDesdeInicio = distanciaAcumulada + delta.magnitude * proporcion;
                 encontrado = true;
             }
+
+            distanciaAcumulada += delta.magnitude;
         }
+
         return encontrado;
     }
 }

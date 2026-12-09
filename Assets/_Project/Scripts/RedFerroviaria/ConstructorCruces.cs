@@ -43,14 +43,18 @@ public class ConstructorCruces : MonoBehaviour
         {
             if (!avisoPrefabMostrado)
             {
-                Debug.LogWarning("Asigna un prefabCruceX con el componente CruceX y sus cuatro anclajes para habilitar esta herramienta.");
+                Debug.LogWarning("Asigna un modelo prefab de Cruce X para habilitar esta herramienta.");
                 avisoPrefabMostrado = true;
             }
             return;
         }
 
-        previewCruce = Instantiate(prefabCruceX, transform);
-        previewCruce.name = "Preview_CruceX";
+        CruceX crucePreview = CrearInstanciaCruce(
+            "Preview_CruceX",
+            transform,
+            Vector3.zero,
+            Quaternion.identity);
+        previewCruce = crucePreview.gameObject;
         previewCruce.SetActive(false);
         previewRenderers = previewCruce.GetComponentsInChildren<Renderer>(true);
 
@@ -65,7 +69,7 @@ public class ConstructorCruces : MonoBehaviour
 
         if (previewCruce == null || constructorVias == null)
         {
-            motivoInvalidez = "Asigna un prefab Cruce X en el Inspector.";
+            motivoInvalidez = "Asigna un modelo prefab de Cruce X en el Inspector.";
             if (previewCruce != null) previewCruce.SetActive(false);
             return;
         }
@@ -135,16 +139,20 @@ public class ConstructorCruces : MonoBehaviour
         bool espacioEnTramo = distAtras >= semiLargo - 1.0f && distAdelante >= semiLargo - 1.0f;
         bool espacioLibre = !HayCruceCercano(tramoDetectado, puntoEnganche);
 
-        float separacionEstacion = (ConfiguracionEscala.LargoEstacion + ConfiguracionEscala.LargoCruceX) * 0.5f - 1.0f;
+        float separacionEstacion = ConfiguracionEscala.DistanciaMinimaEstacionCruce;
         bool fueraDeAndenes = !HayEstacionCercana(puntoEnganche, separacionEstacion);
         bool dineroSuficiente = presupuesto >= costoCruceX;
+        bool bloqueadoPorTren = HayTrenCercano(puntoEnganche) ||
+            !PuedeVincularCruceEnRed(crucePreview);
 
         posicionValida = anclajesValidos && espacioEnTramo && esRecto &&
-                         espacioLibre && fueraDeAndenes && dineroSuficiente;
+                         espacioLibre && fueraDeAndenes && dineroSuficiente &&
+                         !bloqueadoPorTren;
 
         motivoInvalidez = posicionValida
             ? "Cruce X válido. Haz clic para construir."
-            : !anclajesValidos ? "El prefab debe tener CruceX y sus cuatro anclajes."
+            : !anclajesValidos ? "No se pudieron crear los anclajes del Cruce X."
+            : bloqueadoPorTren ? "BLOQUEADO: Hay un tren pasando por este punto."
             : !espacioEnTramo ? "Acércate más al interior del tramo recto (necesita 20 m)."
             : !esRecto ? "La vía debe ser recta para instalar un Cruce X."
             : !espacioLibre ? "Ya hay un Cruce X demasiado cerca."
@@ -191,24 +199,38 @@ public class ConstructorCruces : MonoBehaviour
     {
         if (!posicionValida || tramoDetectado == null || prefabCruceX == null) return;
 
-        GameObject objeto = Instantiate(
-            prefabCruceX,
-            previewCruce.transform.position,
-            rotacionEnganche,
-            tramoDetectado.transform
-        );
-        objeto.transform.localScale = Vector3.one;
-        objeto.name = $"CruceX_{tramoDetectado.name}";
+        CruceX crucePreview = previewCruce != null
+            ? previewCruce.GetComponent<CruceX>()
+            : null;
+        if (HayTrenCercano(puntoEnganche) || !PuedeVincularCruceEnRed(crucePreview))
+        {
+            posicionValida = false;
+            motivoInvalidez = "BLOQUEADO: Hay un tren pasando por este punto.";
+            AplicarColorPreview(new Color(0.95f, 0.15f, 0.15f, 0.65f));
+            return;
+        }
 
-        CruceX cruce = objeto.GetComponent<CruceX>();
+        CruceX cruce = CrearInstanciaCruce(
+            $"CruceX_{tramoDetectado.name}",
+            tramoDetectado.transform,
+            previewCruce.transform.position,
+            rotacionEnganche);
         if (cruce == null || !cruce.TieneAnclajes)
         {
-            Destroy(objeto);
-            Debug.LogError("El prefabCruceX debe tener CruceX y los cuatro anclajes asignados.");
+            if (cruce != null)
+                Destroy(cruce.gameObject);
+            Debug.LogError("No se pudieron crear el componente o los anclajes del Cruce X.");
             return;
         }
 
         cruce.tramoAsociado = tramoDetectado;
+        cruce.GenerarNuevoIdRedBloques();
+        if (!constructorVias.VincularCruceEnRed(tramoDetectado, cruce))
+        {
+            Destroy(cruce.gameObject);
+            return;
+        }
+
         CrucesConstruidos.RemoveAll(c => c == null);
         CrucesConstruidos.Add(cruce);
 
@@ -221,6 +243,127 @@ public class ConstructorCruces : MonoBehaviour
 
         presupuesto -= costoCruceX;
         Debug.Log($"Cruce en X construido en el eje de {tramoDetectado.name}.");
+    }
+
+    private bool PuedeVincularCruceEnRed(CruceX cruce)
+    {
+        if (constructorVias == null || tramoDetectado == null ||
+            cruce == null || !cruce.TieneAnclajes)
+            return false;
+
+        GestorRedBloques gestor = constructorVias.GestorRedBloquesActual;
+        if (gestor == null)
+            return false;
+
+        for (int carrilOrigen = 1; carrilOrigen <= 2; carrilOrigen++)
+        {
+            for (int carrilDestino = 1; carrilDestino <= 2; carrilDestino++)
+            {
+                List<Vector3> ruta = cruce.ObtenerRuta(carrilOrigen, carrilDestino);
+                if (ruta.Count < 2)
+                    return false;
+
+                string idCarrilOrigen = ObtenerIdCarrilMasCercano(tramoDetectado, ruta[0]);
+                string idCarrilDestino = ObtenerIdCarrilMasCercano(
+                    tramoDetectado,
+                    ruta[ruta.Count - 1]);
+                if (!gestor.PuedeConectarTramoEnPunto(idCarrilOrigen, ruta[0]) ||
+                    !gestor.PuedeConectarTramoEnPunto(
+                        idCarrilDestino,
+                        ruta[ruta.Count - 1]))
+                    return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool HayTrenCercano(Vector3 punto)
+    {
+        float distanciaMinimaCuadrada =
+            GestorRedBloques.DistanciaMinimaTrenDivisionMetros *
+            GestorRedBloques.DistanciaMinimaTrenDivisionMetros;
+
+        CentroControlTrafico centroControl = CentroControlTrafico.Instancia;
+        if (centroControl != null)
+        {
+            foreach (ControladorTren tren in centroControl.TrenesRegistrados)
+            {
+                if (EstaCercaDelPunto(tren, punto, distanciaMinimaCuadrada))
+                    return true;
+            }
+            return false;
+        }
+
+        ControladorTren[] trenes =
+            FindObjectsByType<ControladorTren>(FindObjectsSortMode.None);
+        for (int i = 0; i < trenes.Length; i++)
+        {
+            if (EstaCercaDelPunto(trenes[i], punto, distanciaMinimaCuadrada))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool EstaCercaDelPunto(
+        ControladorTren tren,
+        Vector3 punto,
+        float distanciaMinimaCuadrada)
+    {
+        if (tren == null || !tren.isActiveAndEnabled || !tren.Inicializado)
+            return false;
+
+        Vector3 posicionTren = tren.EvaluarPuntoEnRuta(tren.PosicionCentroMetros);
+        Vector2 delta = new Vector2(
+            posicionTren.x - punto.x,
+            posicionTren.z - punto.z);
+        return delta.sqrMagnitude < distanciaMinimaCuadrada;
+    }
+
+    private static string ObtenerIdCarrilMasCercano(TramoVia tramo, Vector3 punto)
+    {
+        TramoVia.ObtenerProyeccionMasCercana(
+            tramo.puntosCarrilIda,
+            punto,
+            float.MaxValue,
+            out Vector3 proyeccionIda,
+            out _,
+            out _);
+        TramoVia.ObtenerProyeccionMasCercana(
+            tramo.puntosCarrilVuelta,
+            punto,
+            float.MaxValue,
+            out Vector3 proyeccionVuelta,
+            out _,
+            out _);
+
+        return Vector3.SqrMagnitude(punto - proyeccionIda) <=
+               Vector3.SqrMagnitude(punto - proyeccionVuelta)
+            ? tramo.ObtenerIdRedBloques()
+            : tramo.ObtenerIdRedBloques(true);
+    }
+
+    private CruceX CrearInstanciaCruce(
+        string nombre,
+        Transform padre,
+        Vector3 posicion,
+        Quaternion rotacion)
+    {
+        GameObject raiz = new GameObject(nombre);
+        raiz.transform.SetParent(padre, false);
+        raiz.transform.SetPositionAndRotation(posicion, rotacion);
+        raiz.transform.localScale = Vector3.one;
+
+        GameObject modelo = Instantiate(prefabCruceX, raiz.transform, false);
+        modelo.name = "ModeloCruceX";
+        modelo.transform.localPosition = Vector3.zero;
+        modelo.transform.localRotation = Quaternion.identity;
+        modelo.transform.localScale = Vector3.one;
+
+        CruceX cruce = raiz.AddComponent<CruceX>();
+        cruce.CentrarMallaEnOrigen();
+        cruce.CrearAnclajesPredeterminados();
+        return cruce;
     }
 
     private int RetrocederMetros(List<Vector3> pts, int idxInicio, float metros, out float acumulada)
@@ -249,28 +392,6 @@ public class ConstructorCruces : MonoBehaviour
             if (acumulada >= metros) return i + 1;
         }
         return pts.Count - 1;
-    }
-
-    public CruceX BuscarCruceConectado(TramoVia tramo, Vector3 puntoReferencia, float distanciaMaxima)
-    {
-        CruceX mejorCruce = null;
-        float mejorDistancia = distanciaMaxima;
-
-        foreach (CruceX cruce in CrucesConstruidos)
-        {
-            if (cruce == null || !cruce.EstaConectadoA(tramo)) continue;
-
-            float distancia = Vector3.Distance(
-                new Vector3(cruce.transform.position.x, 0f, cruce.transform.position.z),
-                new Vector3(puntoReferencia.x, 0f, puntoReferencia.z)
-            );
-            if (distancia < mejorDistancia)
-            {
-                mejorDistancia = distancia;
-                mejorCruce = cruce;
-            }
-        }
-        return mejorCruce;
     }
 
     public bool HayCruceEnRadio(Vector3 punto, float radio)
